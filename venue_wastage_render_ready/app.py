@@ -1,4 +1,5 @@
 import streamlit as st
+import streamlit.components.v1 as components
 import sqlite3, hashlib, secrets, json, os
 from pathlib import Path
 from datetime import datetime, timedelta
@@ -69,7 +70,20 @@ ROLE_DEFAULTS = {
 }
 
 st.set_page_config(page_title="Venue Wastage", page_icon="🍺", layout="wide", initial_sidebar_state="collapsed")
-st.markdown("<style>[data-testid='stSidebar'],[data-testid='stSidebarCollapsedControl'],[data-testid='collapsedControl']{display:none!important}.block-container{max-width:1200px;padding-top:1rem}div[data-testid='stMetric']{background:rgba(128,128,128,.08);border:1px solid rgba(128,128,128,.18);padding:12px;border-radius:12px}div.stButton>button{border-radius:10px;min-height:2.5rem}</style>", unsafe_allow_html=True)
+st.markdown("<style>[data-testid='stSidebar'],[data-testid='stSidebarCollapsedControl'],[data-testid='collapsedControl']{display:none!important}.block-container{max-width:1200px;padding-top:4.5rem;padding-bottom:2rem}div[data-testid='stMetric']{background:rgba(128,128,128,.08);border:1px solid rgba(128,128,128,.18);padding:12px;border-radius:12px}div.stButton>button{border-radius:10px;min-height:2.5rem} @media(max-width:640px){.block-container{padding-top:4.5rem;padding-left:1rem;padding-right:1rem}}</style>", unsafe_allow_html=True)
+
+
+def scroll_on_navigation():
+    route = (st.session_state.get('chosen_venue'), st.session_state.get('chosen_page'))
+    if st.session_state.get('_last_route') != route:
+        st.session_state['_last_route'] = route
+        components.html("""<script>
+        try {
+          const d = window.parent.document;
+          for (const el of d.querySelectorAll('[data-testid="stMain"], [data-testid="stAppViewContainer"], section.main')) el.scrollTop = 0;
+          window.parent.scrollTo(0, 0);
+        } catch (_) {}
+        </script>""", height=0, width=0)
 
 
 def db():
@@ -418,6 +432,7 @@ if st.session_state.get('expiry_reminder'):
 if st.session_state.get('chosen_venue') not in assigned:
     st.session_state.pop('chosen_venue', None)
     st.session_state.pop('chosen_page', None)
+    scroll_on_navigation()
     st.title('Select your venue')
     for v in assigned:
         if st.button(v, key='choose_'+v, use_container_width=True):
@@ -433,6 +448,7 @@ if has('line_clean'): pages.append('Line clean wastage')
 if has('history'): pages.extend(['Dashboard','Monthly analytics','History'])
 if has('stock'): pages.append('Stock settings')
 if is_admin: pages.append('Admin control')
+scroll_on_navigation()
 nav1, nav2, nav3 = st.columns(3)
 if nav1.button('← Main menu', use_container_width=True):
     st.session_state.pop('chosen_page', None)

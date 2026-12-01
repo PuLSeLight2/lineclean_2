@@ -68,8 +68,8 @@ ROLE_DEFAULTS = {
     "team_till": {"line_clean": True, "general_waste": True, "history": False, "stock": False, "users": False, "venues": False},
 }
 
-st.set_page_config(page_title="Venue Wastage", page_icon="🍺", layout="wide")
-st.markdown("<style>.block-container{max-width:1200px;padding-top:1rem}div[data-testid='stMetric']{background:rgba(128,128,128,.08);border:1px solid rgba(128,128,128,.18);padding:12px;border-radius:12px}div.stButton>button{border-radius:10px;min-height:2.5rem}</style>", unsafe_allow_html=True)
+st.set_page_config(page_title="Venue Wastage", page_icon="🍺", layout="wide", initial_sidebar_state="collapsed")
+st.markdown("<style>[data-testid='stSidebar'],[data-testid='stSidebarCollapsedControl'],[data-testid='collapsedControl']{display:none!important}.block-container{max-width:1200px;padding-top:1rem}div[data-testid='stMetric']{background:rgba(128,128,128,.08);border:1px solid rgba(128,128,128,.18);padding:12px;border-radius:12px}div.stButton>button{border-radius:10px;min-height:2.5rem}</style>", unsafe_allow_html=True)
 
 
 def db():
@@ -111,6 +111,8 @@ def db():
     c.execute("CREATE TABLE IF NOT EXISTS line_presets(venue TEXT PRIMARY KEY, first_pints REAL NOT NULL, second_pints REAL NOT NULL)")
     c.execute("CREATE TABLE IF NOT EXISTS line_overrides(stock_id INTEGER PRIMARY KEY, first_pints REAL NOT NULL, second_pints REAL NOT NULL)")
     c.execute("CREATE TABLE IF NOT EXISTS categories(venue TEXT, name TEXT, active INTEGER DEFAULT 1, PRIMARY KEY(venue,name))")
+    c.execute("""CREATE TABLE IF NOT EXISTS expiry_stock(id INTEGER PRIMARY KEY AUTOINCREMENT, venue TEXT NOT NULL, product TEXT NOT NULL, qty REAL NOT NULL, unit TEXT NOT NULL, expiry TEXT NOT NULL, batch TEXT, notes TEXT, username TEXT NOT NULL, status TEXT NOT NULL DEFAULT 'active')""")
+    c.execute("""CREATE TABLE IF NOT EXISTS expiry_preferences(username TEXT PRIMARY KEY, frequency INTEGER NOT NULL DEFAULT 7, horizon INTEGER NOT NULL DEFAULT 30, enabled INTEGER NOT NULL DEFAULT 1, last_seen TEXT)""")
     # Upgrade older versions of the app in place.
     existing = {r["name"] for r in c.execute("SELECT name FROM venues").fetchall()}
     for name in DEFAULT_VENUES:
@@ -397,6 +399,22 @@ st.session_state.user = user = dict(fresh)
 is_admin = user['role'] == 'admin'
 is_manager = user['role'] == 'manager'
 assigned = all_venues() if is_admin else get_access(user['id'])
+today = datetime.now(UK_TZ).date()
+with db() as c:
+    pref = c.execute('SELECT * FROM expiry_preferences WHERE username=?',(user['username'],)).fetchone()
+    if assigned:
+        marks = ','.join('?' for _ in assigned)
+        c.execute(f"UPDATE expiry_stock SET status='expired' WHERE venue IN ({marks}) AND status='active' AND expiry<?",(*assigned,today.isoformat()))
+        if pref and pref['enabled'] and (not pref['last_seen'] or (today-datetime.fromisoformat(pref['last_seen']).date()).days>=pref['frequency']):
+            due = c.execute(f"SELECT COUNT(*) FROM expiry_stock WHERE venue IN ({marks}) AND status='active' AND expiry<=?",(*assigned,(today+timedelta(days=pref['horizon'])).isoformat())).fetchone()[0]
+            if due:
+                st.session_state.expiry_reminder = f'{due} stock batches expire within {pref["horizon"]} days across your venues.'
+                c.execute('UPDATE expiry_preferences SET last_seen=? WHERE username=?',(today.isoformat(),user['username']))
+if st.session_state.get('expiry_reminder'):
+    st.warning(st.session_state.expiry_reminder)
+    if st.button('Dismiss expiry reminder'):
+        st.session_state.pop('expiry_reminder',None)
+        st.rerun()
 if st.session_state.get('chosen_venue') not in assigned:
     st.session_state.pop('chosen_venue', None)
     st.session_state.pop('chosen_page', None)
@@ -409,22 +427,24 @@ if st.session_state.get('chosen_venue') not in assigned:
     st.stop()
 venue = st.session_state.chosen_venue
 pages = []
-if has('general_waste'): pages.append('General wastage')
+if has('general_waste'): pages.extend(['General wastage','Stock expiry'])
+elif has('stock'): pages.append('Stock expiry')
 if has('line_clean'): pages.append('Line clean wastage')
 if has('history'): pages.extend(['Dashboard','Monthly analytics','History'])
 if has('stock'): pages.append('Stock settings')
 if is_admin: pages.append('Admin control')
-with st.sidebar:
-    st.write(user['username'])
-    st.write(venue)
-    if st.button('Change venue'):
-        st.session_state.pop('chosen_venue',None)
-        st.session_state.pop('chosen_page',None)
-        st.rerun()
-    if st.button('Main menu'):
-        st.session_state.pop('chosen_page',None)
-        st.rerun()
-    if st.button('Log out'): logout()
+nav1, nav2, nav3 = st.columns(3)
+if nav1.button('← Main menu', use_container_width=True):
+    st.session_state.pop('chosen_page', None)
+    st.session_state.pop('general_notice', None)
+    st.rerun()
+if nav2.button('Change venue', use_container_width=True):
+    st.session_state.pop('chosen_venue', None)
+    st.session_state.pop('chosen_page', None)
+    st.session_state.pop('general_notice', None)
+    st.rerun()
+if nav3.button('Log out', use_container_width=True):
+    logout()
 if st.session_state.get('chosen_page') not in pages:
     st.title(f'{venue} — Select a section')
     for option in pages:
@@ -436,7 +456,65 @@ page = st.session_state.chosen_page
 
 st.title(f"{venue} — Venue Wastage")
 
-if page == "Line clean wastage":
+if page == "Stock expiry":
+    st.subheader("Stock expiry")
+    today = datetime.now(UK_TZ).date()
+    with db() as c:
+        c.execute("UPDATE expiry_stock SET status='expired' WHERE venue=? AND status='active' AND expiry<?", (venue,today.isoformat()))
+        rows = c.execute("SELECT * FROM expiry_stock WHERE venue=? AND status='active' ORDER BY expiry,id", (venue,)).fetchall()
+    if st.session_state.pop('expiry_added', False):
+        st.success("Stock successfully added to expiry logger!")
+    with st.form('expiry_add', clear_on_submit=True):
+        product = st.text_input('Product name')
+        qty = st.number_input('Quantity', min_value=0.0, value=1.0, step=1.0)
+        unit = st.text_input('Unit', value='bottles')
+        expiry = st.date_input('Expiry date', min_value=today)
+        batch = st.text_input('Batch number (optional)')
+        notes = st.text_area('Notes (optional)')
+        if st.form_submit_button('Add stock', type='primary'):
+            if not product.strip() or not unit.strip() or qty <= 0:
+                st.error('Enter a product, unit and positive quantity.')
+            else:
+                with db() as c:
+                    c.execute("INSERT INTO expiry_stock(venue,product,qty,unit,expiry,batch,notes,username) VALUES(?,?,?,?,?,?,?,?)", (venue,product.strip(),qty,unit.strip(),expiry.isoformat(),batch,notes,user['username']))
+                st.session_state.expiry_added = True
+                st.rerun()
+    cols = st.columns(3)
+    for col, days in zip(cols[:2], [7,30]):
+        col.metric(f'Next {days} days',sum((datetime.fromisoformat(r['expiry']).date()-today).days<=days for r in rows))
+    cols[2].metric('Tracked batches',len(rows))
+    for r in rows:
+        days = (datetime.fromisoformat(r['expiry']).date()-today).days
+        with st.expander(f"{r['product']} — {r['qty']:g} {r['unit']} — {days} days left"):
+            st.write(f"Expiry: {r['expiry']} | Added by: {r['username']}")
+            st.write(r['batch'] or 'No batch number', r['notes'] or '')
+            status = st.selectbox('Remove from active logger as', ['used','sold','transferred','wasted'],key=f"expiry_status_{r['id']}")
+            if st.button('Confirm removal',key=f"expiry_remove_{r['id']}"):
+                with db() as c:
+                    c.execute("UPDATE expiry_stock SET status=? WHERE id=? AND venue=? AND status='active'",(status,r['id'],venue))
+                st.rerun()
+    st.caption('Marking stock wasted here does not create a financial wastage entry. Record it in General wastage separately.')
+    if has('stock') or has('history'):
+        with st.expander('Expiry archive'):
+            with db() as c:
+                archive = pd.read_sql_query("SELECT product,qty,unit,expiry,status,username,batch,notes FROM expiry_stock WHERE venue=? AND status!='active' ORDER BY expiry DESC",c,params=(venue,))
+            st.dataframe(archive,hide_index=True,use_container_width=True)
+    st.subheader('In-app reminder settings')
+    with db() as c:
+        pref = c.execute('SELECT * FROM expiry_preferences WHERE username=?',(user['username'],)).fetchone()
+    frequencies = [1,7,14,30]
+    horizons = [7,14,30,60,90]
+    with st.form('expiry_preferences'):
+        enabled = st.checkbox('Enable in-app reminders',value=bool(pref['enabled']) if pref else True)
+        freq = st.selectbox('Frequency',frequencies,index=frequencies.index(pref['frequency'] if pref else 7),format_func=lambda x:{1:'Daily',7:'Weekly',14:'Every two weeks',30:'Every 30 days'}[x])
+        horizon = st.selectbox('Warn about expiry within (days)',horizons,index=horizons.index(pref['horizon'] if pref else 30))
+        if st.form_submit_button('Save reminder settings'):
+            with db() as c:
+                c.execute('INSERT INTO expiry_preferences(username,frequency,horizon,enabled) VALUES(?,?,?,?) ON CONFLICT(username) DO UPDATE SET frequency=excluded.frequency,horizon=excluded.horizon,enabled=excluded.enabled,last_seen=NULL',(user['username'],freq,horizon,int(enabled)))
+            st.success('Reminder settings saved.')
+    st.caption('Reminders appear when you open the app; mobile push is not enabled.')
+
+elif page == "Line clean wastage":
     st.subheader("Line clean wastage")
     defaults, overrides = line_settings(venue)
     st.caption(f"Default per tap: first {defaults[0]:g} pints, second {defaults[1]:g} pints. Product overrides apply automatically.")
@@ -477,15 +555,23 @@ if page == "Line clean wastage":
 
 elif page == "General wastage":
     st.subheader("General wastage")
-    category = st.selectbox("Category", categories(venue))
+    if st.session_state.pop("general_reset", False):
+        for key in ("general_category", "general_item", "general_qty", "general_notes"):
+            st.session_state.pop(key, None)
+    notice = st.session_state.pop("general_notice", None)
+    if notice and notice[0] == venue:
+        st.success(notice[1], icon="✅")
+    category = st.selectbox("Category", categories(venue), index=None, placeholder="Select category", key="general_category")
     if category is None: st.stop()
     items = get_stock(venue, "General", category)
     if not items:
         st.info("No active stock in this category. Add items in Stock settings.")
     else:
         options = {f"{x['name']} — {money(x['unit_value'])} per {x['unit']}": x for x in items}
-        chosen = options[st.selectbox("Stock item", list(options))]
-        qty = st.number_input(f"Quantity wasted ({chosen['unit']})", min_value=0.0, value=0.0, step=1.0, format="%.2f")
+        selected_item = st.selectbox("Stock item", list(options), index=None, placeholder="Select product", key="general_item")
+        if selected_item is None: st.stop()
+        chosen = options[selected_item]
+        qty = st.number_input(f"Quantity wasted ({chosen['unit']})", min_value=0.0, value=0.0, step=1.0, format="%.2f", key="general_qty")
         st.metric("Calculated wastage value", money(qty * chosen["unit_value"]))
         notes = st.text_input("Notes (optional)", key="general_notes")
         if st.button("Save general wastage", type="primary", disabled=qty <= 0):
@@ -497,7 +583,8 @@ elif page == "General wastage":
                        qty*chosen["unit_value"], notes))
             c.commit()
             c.close()
-            st.success("General wastage saved.")
+            st.session_state.general_reset = True
+            st.session_state.general_notice = (venue, f"Wastage successfully added! {qty:g} × {chosen['unit']} of {chosen['name']} — {money(qty * chosen['unit_value'])}. Saved to {venue}.")
             st.rerun()
 
 elif page == "Dashboard":
@@ -638,7 +725,7 @@ elif page == "Monthly analytics":
     st.dataframe(ranks,hide_index=True,use_container_width=True)
     if not ranks.empty:
         plot = ranks.assign(Label=ranks.Product+" ("+ranks.Unit+")").head(15)
-        st.bar_chart(plot,x="Label",y=metric,horizontal=True)
+        st.bar_chart(plot,x="Label",y=metric)
     detail_rows=[]
     for raw in pl.detail:
         try:
@@ -650,7 +737,7 @@ elif page == "Monthly analytics":
     line_rank=pd.DataFrame(detail_rows,columns=["Product","Pints","Incidents"]).groupby("Product",as_index=False).sum().sort_values("Pints",ascending=False)
     st.markdown("### Most wasted line-clean products")
     st.dataframe(line_rank,hide_index=True)
-    if not line_rank.empty: st.bar_chart(line_rank,x="Product",y="Pints",horizontal=True)
+    if not line_rank.empty: st.bar_chart(line_rank,x="Product",y="Pints")
     if not pg.empty:
         product=st.selectbox("Individual product history",sorted(pg.item.unique()))
         hist=pg[pg.item==product].assign(Month=pg.at.dt.strftime("%Y-%m")).groupby(["Month","unit"],as_index=False).agg(Quantity=("qty","sum"),Cost=("total_value","sum"))

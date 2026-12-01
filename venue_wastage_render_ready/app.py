@@ -76,6 +76,8 @@ st.set_page_config(page_title="Venue Wastage", page_icon="🍺", layout="wide", 
 st.markdown("<style>[data-testid='stSidebar'],[data-testid='stSidebarCollapsedControl'],[data-testid='collapsedControl']{display:none!important}.block-container{max-width:1200px;padding-top:4.5rem;padding-bottom:2rem}div[data-testid='stMetric']{background:rgba(128,128,128,.08);border:1px solid rgba(128,128,128,.18);padding:12px;border-radius:12px}div.stButton>button{border-radius:10px;min-height:2.5rem} @media(max-width:640px){.block-container{padding-top:4.5rem;padding-left:1rem;padding-right:1rem}}</style>", unsafe_allow_html=True)
 
 
+st.markdown('<style>\n/* Lightweight interface motion; no layout or database changes. */\n@keyframes vw-enter { from { opacity: .35; transform: translateY(5px); } to { opacity: 1; transform: translateY(0); } }\n@keyframes vw-page { from { opacity: .45; } to { opacity: 1; } }\n[data-testid="stButton"] button, [data-testid="stFormSubmitButton"] button, [data-testid="stDownloadButton"] button {\n transition: transform 130ms ease, background-color 160ms ease, border-color 160ms ease, box-shadow 160ms ease;\n}\n@media (hover: hover) and (pointer: fine) {\n [data-testid="stButton"] button:not(:disabled):hover, [data-testid="stFormSubmitButton"] button:not(:disabled):hover, [data-testid="stDownloadButton"] button:not(:disabled):hover { transform: translateY(-2px); box-shadow: 0 3px 10px rgba(0,0,0,.16); }\n}\n[data-testid="stButton"] button:not(:disabled):active, [data-testid="stFormSubmitButton"] button:not(:disabled):active, [data-testid="stDownloadButton"] button:not(:disabled):active { transform: scale(.985); }\n[data-testid="stAlert"], [data-testid="stMetric"] { animation: vw-enter 220ms ease-out both; }\n[data-baseweb="input"], [data-baseweb="select"] > div, [data-baseweb="textarea"] { transition: border-color 150ms ease, box-shadow 150ms ease; }\n[data-baseweb="input"]:focus-within, [data-baseweb="select"]:focus-within > div, [data-baseweb="textarea"]:focus-within { box-shadow: 0 0 0 2px rgba(128,128,128,.25); }\n@media (prefers-reduced-motion: reduce) {\n .block-container, .block-container *, .block-container *::before, .block-container *::after { animation: none !important; transition: none !important; scroll-behavior: auto !important; }\n .block-container button:hover, .block-container button:active { transform: none !important; }\n}\n</style>', unsafe_allow_html=True)
+
 def scroll_on_navigation():
     route = (st.session_state.get('chosen_venue'), st.session_state.get('chosen_page'))
     if st.session_state.get('_last_route') != route:
@@ -85,6 +87,10 @@ def scroll_on_navigation():
           const d = window.parent.document;
           for (const el of d.querySelectorAll('[data-testid="stMain"], [data-testid="stAppViewContainer"], section.main')) el.scrollTop = 0;
           window.parent.scrollTo(0, 0);
+          const main = d.querySelector('.block-container');
+          if (main && !window.parent.matchMedia('(prefers-reduced-motion: reduce)').matches && main.animate) {
+            main.animate([{opacity: .45}, {opacity: 1}], {duration: 220, easing: 'ease-out'});
+          }
         } catch (_) {}
         </script>""", height=0, width=0)
 
